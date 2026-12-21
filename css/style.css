@@ -1093,6 +1093,71 @@ a {
   }
 }
 
+/* soal pilihan ganda: kotak centang + tombol Lanjut */
+.q-hint {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 10px;
+  margin-top: -6px;
+  color: var(--berry-soft);
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.q-hint-boxes {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.q-hint-boxes i {
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--berry);
+  border-radius: 4px;
+  background: var(--acc);
+}
+
+.q-card.is-multi .opt-check {
+  border: 2.5px solid var(--berry);
+  border-radius: 9px;
+  background: #fff;
+  color: transparent;
+  transform: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.q-card.is-multi .opt.is-selected .opt-check {
+  background: var(--berry);
+  color: #fff;
+}
+
+.q-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 4px;
+}
+
+.q-count {
+  color: var(--berry-soft);
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.q-next-btn {
+  flex: none;
+  min-width: 150px;
+}
+
+.q-next-btn[disabled] {
+  cursor: not-allowed;
+  opacity: 0.4;
+  transform: none;
+  box-shadow: 0 5px 0 var(--berry);
+}
+
 .q-keys {
   display: none;
 }
@@ -1823,6 +1888,56 @@ a {
   font-weight: 800;
 }
 
+.picks {
+  display: grid;
+  gap: 3px;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picks .pick {
+  position: relative;
+  padding-left: 18px;
+}
+
+.picks .pick::before {
+  content: '';
+  position: absolute;
+  top: 0.55em;
+  left: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+}
+
+.picks .pick.is-shared {
+  font-weight: 700;
+}
+
+.picks .pick.is-shared::before {
+  display: none;
+}
+
+.pick .heart-mini {
+  position: absolute;
+  top: 0.3em;
+  left: 0;
+  width: 15px;
+  height: 14px;
+  color: var(--bubblegum);
+}
+
+.heart-inline {
+  display: inline-block;
+  width: 16px;
+  height: 15px;
+  vertical-align: -2px;
+  color: var(--bubblegum);
+}
+
 .ans-a {
   background: var(--a-soft);
 }
@@ -2386,6 +2501,7 @@ a {
 
 .pdf-detail-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
@@ -2425,6 +2541,21 @@ a {
 
 .pdf-legend .pdf-dot.b {
   margin-left: 10px;
+}
+
+.pdf-legend-heart {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 10px;
+  color: var(--berry-soft);
+  font-weight: 600;
+}
+
+.pdf-legend-heart .heart-mini {
+  width: 13px;
+  height: 12px;
+  color: var(--bubblegum);
 }
 
 .pdf-flow {
@@ -2516,6 +2647,41 @@ a {
   line-height: 1.35;
 }
 
+.pdf-picks {
+  display: grid;
+  gap: 1px;
+}
+
+.pdf-pick.is-listed {
+  position: relative;
+  padding-left: 13px;
+}
+
+.pdf-pick.is-shared {
+  color: var(--berry);
+  font-weight: 700;
+}
+
+.pdf-pick .heart-mini {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  width: 10px;
+  height: 9px;
+  color: var(--bubblegum);
+}
+
+.pdf-bullet {
+  position: absolute;
+  top: 6px;
+  left: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--berry-soft);
+  opacity: 0.5;
+}
+
 .pdf-row-ans .pdf-dot {
   width: 9px;
   height: 9px;
@@ -2547,6 +2713,29 @@ a {
 .pdf-row.is-beda .pdf-row-stamp {
   background: #ffe4ec;
   color: #9b2d55;
+}
+
+/* rincian versi rapat: dipakai otomatis supaya halaman terakhir tidak hampir kosong */
+.pdf-page-detail.is-compact .pdf-flow {
+  gap: 4px;
+}
+
+.pdf-page-detail.is-compact .pdf-row {
+  padding: 3px 12px;
+}
+
+.pdf-page-detail.is-compact .pdf-row-q {
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.pdf-page-detail.is-compact .pdf-row-ans {
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.pdf-page-detail.is-compact .pdf-group {
+  padding-block: 3px;
 }
 
 .pdf-page.is-tight {

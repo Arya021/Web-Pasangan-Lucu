@@ -1,10 +1,40 @@
-import { ASPECTS, QUESTIONS, TIERS } from './questions.js';
+import { ASPECTS, QUESTIONS, TIERS, isMulti } from './questions.js';
 
-// Nilai satu soal: 1 = sama persis, 0.5 = bersebelahan (soal skala), 0 = beda.
+// Jawaban disimpan sebagai bitmask: bit k menyala = pilihan k dipilih
+// (A = 1, B = 2, C = 4, D = 8). Satu jawaban = satu bit.
+
+/** Daftar indeks pilihan dari sebuah bitmask, misalnya 5 -> [0, 2]. */
+export function picks(mask) {
+  const out = [];
+  for (let k = 0; k < 4; k += 1) if (mask & (1 << k)) out.push(k);
+  return out;
+}
+
+const bitCount = (mask) => picks(mask).length;
+
+/** Valid kalau minimal satu pilihan dipilih. */
+export const isAnswered = (mask) => Number.isInteger(mask) && mask > 0 && mask < 16;
+
+/** Tes versi 1 menyimpan indeks (0..3); ubah ke bitmask supaya bisa dihitung sama. */
+export function normalizeAnswers(answers, version) {
+  if (!Array.isArray(answers)) return [];
+  return version >= 2 ? answers.map(Number) : answers.map((a) => 1 << Number(a));
+}
+
+// Nilai satu soal (0..1):
+// - soal skala: 1 = sama, 0.5 = bersebelahan, 0 = beda;
+// - soal pilihan ganda: jumlah pilihan yang sama dibagi semua pilihan berbeda
+//   yang dipilih berdua. Contoh {A, B} vs {B} -> 1/2.
 export function questionPoints(question, a, b) {
-  if (a === b) return 1;
-  if (question.scale && Math.abs(a - b) === 1) return 0.5;
-  return 0;
+  if (!isMulti(question)) {
+    const ia = picks(a)[0];
+    const ib = picks(b)[0];
+    if (ia === undefined || ib === undefined) return 0;
+    if (ia === ib) return 1;
+    return question.scale && Math.abs(ia - ib) === 1 ? 0.5 : 0;
+  }
+  const union = bitCount(a | b);
+  return union ? bitCount(a & b) / union : 0;
 }
 
 export function matchLabel(points) {
@@ -21,7 +51,7 @@ export function computeResult(creatorAnswers, partnerAnswers) {
     const points = questionPoints(q, a, b);
     perAspect[q.aspect].sum += points;
     perAspect[q.aspect].count += 1;
-    return { index: i, question: q, a, b, points, match: matchLabel(points) };
+    return { index: i, question: q, a, b, shared: a & b, points, match: matchLabel(points) };
   });
 
   const total = rows.reduce((s, r) => s + r.points, 0);

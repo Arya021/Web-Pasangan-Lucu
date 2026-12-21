@@ -9,6 +9,8 @@ import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { chromium, devices } = require('playwright');
+const { QUESTIONS, isMulti } = await import(new URL('../js/questions.js', import.meta.url));
+const { computeResult, normalizeAnswers } = await import(new URL('../js/score.js', import.meta.url));
 
 const BASE = process.env.BASE_URL || 'http://localhost:8765/';
 const OUT = path.resolve(process.argv[2] || 'test-output');
@@ -21,8 +23,10 @@ function fail(status, message) {
   return { status, body: JSON.stringify({ code: 'P0001', message }) };
 }
 
-function validAnswers(arr, len) {
-  return Array.isArray(arr) && arr.length === len && arr.every((x) => Number.isInteger(x) && x >= 0 && x <= 5);
+// Versi 2: bitmask 1..15. Versi 1: indeks 0..5. Sama dengan private.parse_answers.
+function validAnswers(arr, len, version) {
+  const [min, max] = version >= 2 ? [1, 15] : [0, 5];
+  return Array.isArray(arr) && arr.length === len && arr.every((x) => Number.isInteger(x) && x >= min && x <= max);
 }
 
 function view(t) {
@@ -47,7 +51,7 @@ function handleRpc(fn, args) {
     const name = String(args.p_creator_name || '').trim();
     if (!name || name.length > 40) return fail(400, 'invalid_name');
     if (!Array.isArray(args.p_answers) || args.p_answers.length < 5 || args.p_answers.length > 50) return fail(400, 'invalid_answers');
-    if (!validAnswers(args.p_answers, args.p_answers.length)) return fail(400, 'invalid_answers');
+    if (!validAnswers(args.p_answers, args.p_answers.length, args.p_quiz_version)) return fail(400, 'invalid_answers');
     const id = Math.random().toString(36).slice(2, 10).replace(/[01lio]/g, 'x');
     db.set(id, {
       id,
@@ -72,7 +76,7 @@ function handleRpc(fn, args) {
     if (t.completed_at) return fail(400, 'already_completed');
     const name = String(args.p_partner_name || '').trim();
     if (!name || name.length > 40) return fail(400, 'invalid_name');
-    if (!validAnswers(args.p_answers, t.creator_answers.length)) return fail(400, 'invalid_answers');
+    if (!validAnswers(args.p_answers, t.creator_answers.length, t.quiz_version)) return fail(400, 'invalid_answers');
     t.partner_name = name;
     t.partner_answers = args.p_answers;
     t.completed_at = new Date().toISOString();
@@ -104,20 +108,92 @@ function watch(page, label) {
   });
 }
 
-async function answerAll(page, pattern, { useKeyboard = false } = {}) {
-  for (let i = 0; i < 25; i += 1) {
-    await page.waitForSelector(`.progress-count:text("${i + 1}/25")`);
-    await page.waitForSelector('.q-card .opt');
-    const k = pattern[i];
-    if (useKeyboard && i % 2 === 0) await page.keyboard.press(String(k + 1));
-    else await page.locator('.q-card .opt').nth(k).click();
-    if (i === 6) await page.waitForTimeout(260);
-    if (i === 6) await page.screenshot({ path: path.join(OUT, `${useKeyboard ? 'desktop' : 'mobile'}-quiz-selected.png`) });
+const toMask = (ks) => ks.reduce((m, k) => m | (1 << k), 0);
+
+// Centang pilihan sampai sama dengan `want` (soal pilihan ganda), lalu Lanjut.
+async function setPicks(page, want, useKeyboard) {
+  const opts = page.locator('.q-card .opt');
+  for (let k = 0; k < 4; k += 1) {
+    const on = (await opts.nth(k).getAttribute('aria-pressed')) === 'true';
+    if (on !== want.includes(k)) {
+      if (useKeyboard) await page.keyboard.press(String(k + 1));
+      else await opts.nth(k).click();
+    }
   }
 }
 
-const creatorPattern = [0, 1, 2, 3, 1, 1, 1, 2, 0, 2, 1, 0, 1, 0, 1, 1, 1, 1, 3, 1, 0, 2, 0, 1, 3];
-const partnerPattern = [0, 0, 1, 3, 1, 1, 2, 2, 1, 2, 1, 2, 2, 1, 1, 0, 1, 1, 3, 1, 1, 3, 2, 1, 3];
+async function answerAll(page, pattern, { useKeyboard = false } = {}) {
+  const prefix = useKeyboard ? 'desktop' : 'mobile';
+  for (let i = 0; i < 25; i += 1) {
+    await page.waitForSelector(`.progress-count:text("${i + 1}/25")`);
+    await page.waitForSelector('.q-card .opt');
+    const want = pattern[i];
+    const kb = useKeyboard && i % 2 === 0;
+    const multi = await page.locator('.q-card.is-multi').count();
+    if (multi !== (isMulti(QUESTIONS[i]) ? 1 : 0)) throw new Error(`Soal ${i + 1}: jenis soal salah`);
+
+    if (!multi) {
+      if (want.length !== 1) throw new Error(`Pola soal skala ${i + 1} harus satu jawaban`);
+      if (kb) await page.keyboard.press(String(want[0] + 1));
+      else await page.locator('.q-card .opt').nth(want[0]).click();
+      if (i === 6) {
+        await page.waitForTimeout(260);
+        await page.screenshot({ path: path.join(OUT, `${prefix}-quiz-selected.png`) });
+      }
+      continue;
+    }
+
+    const next = page.locator('.q-next-btn');
+    if (i === 0 && !useKeyboard) {
+      // Tanpa centang, Lanjut tidak bisa ditekan. Centang lalu hapus centang juga harus jalan.
+      await setPicks(page, [], false);
+      if (!(await next.isDisabled())) throw new Error('Tombol Lanjut aktif padahal belum ada yang dicentang');
+      await page.locator('.q-card .opt').nth(1).click();
+      if (await next.isDisabled()) throw new Error('Tombol Lanjut tidak aktif setelah mencentang');
+      await page.locator('.q-card .opt').nth(1).click();
+      if (!(await next.isDisabled())) throw new Error('Hapus centang tidak bekerja');
+    }
+    await setPicks(page, want, kb);
+    const count = await page.locator('.q-count').textContent();
+    if (!count.startsWith(String(want.length))) throw new Error(`Soal ${i + 1}: jumlah centang tertulis "${count}"`);
+    if (i === 3) {
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: path.join(OUT, `${prefix}-quiz-multi.png`) });
+    }
+    if (kb) await page.keyboard.press('Enter');
+    else await next.click();
+  }
+}
+
+// Satu array per soal: indeks pilihan yang dicentang. Soal skala hanya satu.
+const creatorPattern = [
+  [0, 3], [0, 2], [2], [1, 2], [1], [1], [1], [2], [0], [2], [1], [0, 3], [1],
+  [0, 1], [1], [1], [1], [1], [3], [1, 3], [0, 2], [2], [0, 1, 2], [1], [0, 1, 3],
+];
+const partnerPattern = [
+  [0], [0, 2], [1], [1, 3], [1], [1], [2], [2], [1], [2], [1, 2], [2], [2],
+  [1], [1], [0], [1], [1], [3], [1], [0, 2], [3], [2], [1], [0, 3],
+];
+const expectedScore = computeResult(creatorPattern.map(toMask), partnerPattern.map(toMask)).score;
+
+async function downloadPdf(page, name) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 60000 }),
+    page.getByRole('button', { name: 'Unduh PDF' }).click(),
+  ]);
+  const pdfPath = path.join(OUT, name || (await download.suggestedFilename()));
+  await download.saveAs(pdfPath);
+  return pdfPath;
+}
+
+function seed(t) {
+  db.set(t.id, {
+    partner_hint: null,
+    created_at: new Date(Date.now() - 86400000).toISOString(),
+    completed_at: new Date().toISOString(),
+    ...t,
+  });
+}
 
 const browser = await chromium.launch();
 try {
@@ -144,6 +220,7 @@ try {
 
   // Uji tombol kembali + lanjut dari draft
   await m.locator('.q-card .opt').nth(0).click();
+  await m.locator('.q-next-btn').click();
   await m.waitForSelector('.progress-count:text("2/25")');
   await m.click('[data-action=quiz-back]');
   await m.waitForSelector('.progress-count:text("1/25")');
@@ -193,15 +270,15 @@ try {
   await d.waitForTimeout(2600);
   await d.screenshot({ path: path.join(OUT, 'desktop-result.png'), fullPage: true });
   const score = await d.locator('.gauge-num .num').textContent();
-  console.log('Skor yang tampil:', score);
+  console.log('Skor yang tampil:', score, '(perhitungan uji:', expectedScore + ')');
+  if (Number(score) !== expectedScore) throw new Error(`Skor ${score} tidak sama dengan perhitungan ${expectedScore}`);
+  const sharedHearts = await d.locator('.ans-row.is-mirip .pick.is-shared').count();
+  if (!sharedHearts) throw new Error('Tanda hati pilihan yang sama tidak muncul');
+  await d.locator('.ans-group').nth(1).evaluate((el) => (el.open = true));
+  await d.locator('.ans-group').nth(1).screenshot({ path: path.join(OUT, 'desktop-answers-multi.png') });
 
   // Unduh PDF
-  const [download] = await Promise.all([
-    d.waitForEvent('download', { timeout: 30000 }),
-    d.getByRole('button', { name: 'Unduh PDF' }).click(),
-  ]);
-  const pdfPath = path.join(OUT, await download.suggestedFilename());
-  await download.saveAs(pdfPath);
+  const pdfPath = await downloadPdf(d);
   console.log('PDF tersimpan:', pdfPath, fs.statSync(pdfPath).size, 'byte');
 
   // Kirim ulang harus ditolak (sudah selesai) -> buka link menampilkan hasil
@@ -228,6 +305,34 @@ try {
   await p.waitForSelector('.lab');
   await p.waitForTimeout(2600);
   await p.screenshot({ path: path.join(OUT, 'ipad-result.png'), fullPage: true });
+
+  // ---------- Tes lama versi 1 tetap bisa dibuka ----------
+  const v1Creator = creatorPattern.map((ks) => ks[0]);
+  const v1Partner = partnerPattern.map((ks) => ks[0]);
+  seed({ id: 'versilama1', creator_name: 'Dimas', partner_name: 'Laras', quiz_version: 1, creator_answers: v1Creator, partner_answers: v1Partner });
+  await p.goto(`${BASE}?id=versilama1`);
+  await p.waitForSelector('.lab');
+  await p.waitForTimeout(2300);
+  const v1Score = Number(await p.locator('.gauge-num .num').textContent());
+  const v1Expected = computeResult(normalizeAnswers(v1Creator, 1), normalizeAnswers(v1Partner, 1)).score;
+  console.log('Tes versi 1, skor:', v1Score, '(perhitungan uji:', v1Expected + ')');
+  if (v1Score !== v1Expected) throw new Error('Skor tes versi 1 salah');
+
+  // ---------- PDF kasus terberat: nama panjang + banyak centang ----------
+  seed({
+    id: 'pdfberat22',
+    creator_name: 'Bartholomeus Alexander Wicaksono Putra',
+    partner_name: 'Anastasia Kusumawardhani Prameswari',
+    quiz_version: 2,
+    creator_answers: QUESTIONS.map((q) => (isMulti(q) ? 15 : 1)),
+    partner_answers: QUESTIONS.map((q, i) => (isMulti(q) ? [7, 14, 11, 13][i % 4] : 2)),
+  });
+  await d.goto(`${BASE}?id=pdfberat22`);
+  await d.waitForSelector('.lab');
+  await d.waitForTimeout(2300);
+  await noSideScroll(d, 'hasil kasus terberat');
+  const heavyPdf = await downloadPdf(d, 'pdf-terberat.pdf');
+  console.log('PDF terberat:', heavyPdf, fs.statSync(heavyPdf).size, 'byte');
 
   // ---------- Link tidak ditemukan ----------
   await p.goto(`${BASE}?id=tidakada1`);

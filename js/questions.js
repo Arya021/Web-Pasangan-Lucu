@@ -1,8 +1,11 @@
 // Daftar aspek & pertanyaan kuis.
 // PENTING: jika urutan/jumlah soal diubah, naikkan QUIZ_VERSION
 // supaya tes lama tetap dibandingkan dengan benar.
+//
+// Versi 2: soal non-skala boleh dijawab lebih dari satu pilihan.
+// Jawaban disimpan sebagai bitmask (A = 1, B = 2, C = 4, D = 8).
 
-export const QUIZ_VERSION = 1;
+export const QUIZ_VERSION = 2;
 
 export const ASPECTS = [
   {
@@ -42,7 +45,9 @@ export const ASPECTS = [
   },
 ];
 
-// scale: true -> pilihan berurutan; jawaban bersebelahan dapat nilai setengah.
+// scale: true -> pilihan berurutan, hanya boleh satu jawaban;
+//                jawaban bersebelahan dapat nilai setengah.
+// Tanpa scale  -> boleh pilih lebih dari satu (lihat isMulti).
 export const QUESTIONS = [
   // Komunikasi
   {
@@ -216,3 +221,6 @@ export const TIERS = [
     text: 'Banyak jawaban kalian berbeda, artinya masih banyak hal yang belum kalian bicarakan. Kabar baiknya: sekarang kalian tahu harus mulai dari mana.',
   },
 ];
+
+// Soal non-skala boleh dijawab lebih dari satu pilihan.
+export const isMulti = (question) => !question.scale;

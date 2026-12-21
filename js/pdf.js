@@ -1,6 +1,8 @@
 // Membuat PDF "Hasil Lab Cinta" dari halaman HTML bertema sama dengan website.
 // Pustaka (jsPDF & html2canvas-pro) dimuat hanya saat dibutuhkan.
-import { heartGauge, mascot, logoMark, icon, ekgLine } from './art.js';
+import { heartGauge, mascot, logoMark, icon, ekgLine, heartMini } from './art.js';
+import { isMulti } from './questions.js';
+import { picks } from './score.js';
 
 const PAGE_W = 794; // A4 pada 96 dpi
 const PAGE_H = 1123;
@@ -138,7 +140,7 @@ function detailPage(pageNo, test, first) {
     `
     <div class="pdf-detail-head">
       <h2 class="pdf-detail-title">${first ? 'Rincian jawaban' : 'Lanjutan rincian'}</h2>
-      <p class="pdf-legend"><span class="pdf-dot a"></span>${esc(shortName(test.creator_name))}<span class="pdf-dot b"></span>${esc(shortName(test.partner_name))}</p>
+      <p class="pdf-legend"><span class="pdf-dot a"></span>${esc(shortName(test.creator_name))}<span class="pdf-dot b"></span>${esc(shortName(test.partner_name))}<span class="pdf-legend-heart">${heartMini()}dicentang berdua</span></p>
     </div>
     <div class="pdf-flow"></div>`,
     { pageNo, pageCount: '…', extraClass: 'pdf-page-detail' },
@@ -153,6 +155,20 @@ function groupHeader(asp) {
   return el;
 }
 
+// Pilihan satu orang. Di jawaban "mirip", pilihan yang sama diberi hati.
+function rowPicks(row, mask) {
+  const ks = picks(mask);
+  const markShared = row.match.key === 'mirip' && isMulti(row.question);
+  const listed = ks.length > 1 || markShared;
+  return ks
+    .map((k) => {
+      const shared = markShared && row.shared & (1 << k);
+      const marker = !listed ? '' : shared ? heartMini() : '<i class="pdf-bullet"></i>';
+      return `<span class="pdf-pick${listed ? ' is-listed' : ''}${shared ? ' is-shared' : ''}">${marker}${esc(row.question.options[k])}</span>`;
+    })
+    .join('');
+}
+
 function answerRow(row) {
   const el = document.createElement('div');
   el.className = `pdf-row is-${row.match.key}`;
@@ -160,8 +176,8 @@ function answerRow(row) {
     <span class="pdf-row-no">${row.index + 1}</span>
     <div class="pdf-row-body">
       <p class="pdf-row-q">${esc(row.question.text)}</p>
-      <p class="pdf-row-ans"><span class="pdf-dot a"></span>${esc(row.question.options[row.a])}</p>
-      <p class="pdf-row-ans"><span class="pdf-dot b"></span>${esc(row.question.options[row.b])}</p>
+      <div class="pdf-row-ans"><span class="pdf-dot a"></span><span class="pdf-picks">${rowPicks(row, row.a)}</span></div>
+      <div class="pdf-row-ans"><span class="pdf-dot b"></span><span class="pdf-picks">${rowPicks(row, row.b)}</span></div>
     </div>
     <span class="pdf-row-stamp">${row.match.label}</span>`;
   return el;
@@ -187,41 +203,54 @@ function buildPages(test, r) {
   if (!fits()) summary.classList.add('is-tighter');
 
   // Halaman rincian: isi baris satu per satu, pindah halaman kalau penuh.
-  let pageNo = 2;
-  let page = htmlToElement(detailPage(pageNo, test, true));
-  root.appendChild(page);
-  let flow = page.querySelector('.pdf-flow');
+  // Mengembalikan jumlah halaman rincian dan jumlah item di halaman terakhir.
+  function layoutDetails(compact) {
+    root.querySelectorAll('.pdf-page-detail').forEach((el) => el.remove());
+    let pageNo = 1;
+    let page;
+    let flow;
+    const overflowing = () => flow.scrollHeight > flow.clientHeight + 1;
+    const newPage = () => {
+      pageNo += 1;
+      page = htmlToElement(detailPage(pageNo, test, pageNo === 2));
+      if (compact) page.classList.add('is-compact');
+      root.appendChild(page);
+      flow = page.querySelector('.pdf-flow');
+    };
+    newPage();
 
-  const overflowing = () => flow.scrollHeight > flow.clientHeight + 1;
-  const newPage = () => {
-    pageNo += 1;
-    page = htmlToElement(detailPage(pageNo, test, false));
-    root.appendChild(page);
-    flow = page.querySelector('.pdf-flow');
-  };
-
-  for (const asp of r.aspects) {
-    const header = groupHeader(asp);
-    flow.appendChild(header);
-    if (overflowing()) {
-      header.remove();
-      newPage();
+    for (const asp of r.aspects) {
+      const header = groupHeader(asp);
       flow.appendChild(header);
-    }
-    const rows = r.rows.filter((row) => row.question.aspect === asp.id);
-    rows.forEach((row, idx) => {
-      const el = answerRow(row);
-      flow.appendChild(el);
       if (overflowing()) {
-        el.remove();
-        // Jangan tinggalkan judul grup sendirian di bawah halaman.
-        const orphan = idx === 0 ? header : null;
-        if (orphan) orphan.remove();
+        header.remove();
         newPage();
-        if (orphan) flow.appendChild(orphan);
-        flow.appendChild(el);
+        flow.appendChild(header);
       }
-    });
+      const rows = r.rows.filter((row) => row.question.aspect === asp.id);
+      rows.forEach((row, idx) => {
+        const el = answerRow(row);
+        flow.appendChild(el);
+        if (overflowing()) {
+          el.remove();
+          // Jangan tinggalkan judul grup sendirian di bawah halaman.
+          const orphan = idx === 0 ? header : null;
+          if (orphan) orphan.remove();
+          newPage();
+          if (orphan) flow.appendChild(orphan);
+          flow.appendChild(el);
+        }
+      });
+    }
+    return { pages: pageNo - 1, lastItems: flow.children.length };
+  }
+
+  // Kalau halaman terakhir hanya berisi sedikit baris, coba versi lebih rapat
+  // supaya tidak ada halaman yang hampir kosong.
+  const normal = layoutDetails(false);
+  if (normal.pages > 1 && normal.lastItems <= 4) {
+    const compact = layoutDetails(true);
+    if (compact.pages >= normal.pages) layoutDetails(false);
   }
 
   // SVG dirender terpisah oleh html2canvas: kunci warna "currentColor" jadi warna nyata.

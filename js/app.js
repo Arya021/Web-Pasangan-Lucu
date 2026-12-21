@@ -1,7 +1,7 @@
-import { QUESTIONS, ASPECTS, QUIZ_VERSION } from './questions.js';
-import { computeResult } from './score.js';
+import { QUESTIONS, ASPECTS, QUIZ_VERSION, isMulti } from './questions.js';
+import { computeResult, normalizeAnswers, picks, isAnswered } from './score.js';
 import { createTest, getTest, submitPartner } from './api.js';
-import { mascot, logoMark, ekgLine, heartGauge, gaugeLevel, icon } from './art.js';
+import { mascot, logoMark, ekgLine, heartGauge, gaugeLevel, icon, heartMini } from './art.js';
 
 const app = document.getElementById('app');
 const TOTAL = QUESTIONS.length;
@@ -201,7 +201,7 @@ function renderHome() {
           <li class="step">
             <span class="step-num" aria-hidden="true">1</span>
             <h3>Kamu isi kuis</h3>
-            <p>25 pertanyaan pilihan ganda dalam 5 aspek hubungan. Jawab sesuai dirimu sendiri.</p>
+            <p>25 pertanyaan dalam 5 aspek hubungan. Di banyak soal kamu boleh pilih lebih dari satu jawaban.</p>
           </li>
           <li class="step">
             <span class="step-num" aria-hidden="true">2</span>
@@ -344,7 +344,7 @@ function renderQuiz() {
       </header>
       <main class="wrap narrow quiz-main">
         <div class="q-stage"></div>
-        <p class="q-keys">Bisa juga pakai tombol 1 sampai 4 di keyboard.</p>
+        <p class="q-keys"></p>
       </main>
     </div>`,
     { focusHeading: false },
@@ -357,7 +357,8 @@ function updateQuestion(direction) {
   const q = QUESTIONS[i];
   const aspect = ASPECT_BY_ID[q.aspect];
   const aspectNo = ASPECTS.indexOf(aspect) + 1;
-  const selected = state.answers[i];
+  const multi = isMulti(q);
+  const mask = state.answers[i] || 0;
 
   const progress = app.querySelector('.progress');
   progress.setAttribute('aria-valuenow', String(i));
@@ -367,50 +368,96 @@ function updateQuestion(direction) {
 
   const enter = reduceMotion ? '' : direction > 0 ? 'from-right' : direction < 0 ? 'from-left' : 'from-fade';
   app.querySelector('.q-stage').innerHTML = `
-    <section class="q-card ${enter}" data-aspect="${aspect.id}" aria-labelledby="q-text">
+    <section class="q-card ${enter}${multi ? ' is-multi' : ''}" data-aspect="${aspect.id}" aria-labelledby="q-text">
       <p class="q-aspect">${icon(aspect.icon)}<span>${aspect.name}</span><span class="q-aspect-no">aspek ${aspectNo} dari ${ASPECTS.length}</span></p>
       <h1 class="q-text" id="q-text" tabindex="-1"><span class="sr-only">Soal ${i + 1} dari ${TOTAL}. </span>${esc(q.text)}</h1>
-      <div class="q-options">
+      ${multi ? `<p class="q-hint" id="q-hint"><span class="q-hint-boxes" aria-hidden="true"><i></i><i></i></span>Boleh pilih lebih dari satu</p>` : ''}
+      <div class="q-options" role="group" aria-labelledby="q-text"${multi ? ' aria-describedby="q-hint"' : ''}>
         ${q.options
-          .map(
-            (opt, k) => `
-          <button class="opt${selected === k ? ' is-selected' : ''}" type="button" data-action="answer" data-k="${k}" aria-pressed="${selected === k}">
+          .map((opt, k) => {
+            const on = Boolean(mask & (1 << k));
+            return `
+          <button class="opt${on ? ' is-selected' : ''}" type="button" data-action="answer" data-k="${k}" aria-pressed="${on}">
             <span class="opt-key" aria-hidden="true">${'ABCD'[k]}</span>
             <span class="opt-text">${esc(opt)}</span>
             <span class="opt-check" aria-hidden="true">${icon('check')}</span>
-          </button>`,
-          )
+          </button>`;
+          })
           .join('')}
       </div>
+      ${
+        multi
+          ? `<div class="q-next">
+        <p class="q-count" aria-live="polite"></p>
+        <button class="btn btn-primary btn-lg q-next-btn" type="button" data-action="quiz-next">${i === TOTAL - 1 ? 'Selesai' : 'Lanjut'}</button>
+      </div>`
+          : ''
+      }
     </section>`;
+  app.querySelector('.q-keys').textContent = multi
+    ? 'Tombol 1 sampai 4 untuk mencentang, Enter untuk lanjut.'
+    : 'Bisa juga pakai tombol 1 sampai 4 di keyboard.';
+  syncOptions();
   if (direction !== 0) app.querySelector('.q-text').focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 
-function answer(k) {
-  if (advancing || state.screen !== 'quiz') return;
-  state.answers[state.index] = k;
-  saveDraft();
+// Samakan tampilan pilihan & tombol Lanjut dengan jawaban yang tersimpan.
+function syncOptions() {
+  const mask = state.answers[state.index] || 0;
   app.querySelectorAll('.opt').forEach((btn) => {
-    const on = Number(btn.dataset.k) === k;
+    const on = Boolean(mask & (1 << Number(btn.dataset.k)));
     btn.classList.toggle('is-selected', on);
     btn.setAttribute('aria-pressed', String(on));
   });
+  const next = app.querySelector('.q-next-btn');
+  if (next) {
+    const n = picks(mask).length;
+    next.disabled = n === 0;
+    app.querySelector('.q-count').textContent = n ? `${n} pilihan dicentang` : 'Centang minimal satu pilihan';
+  }
+}
+
+function advance() {
+  if (state.index < TOTAL - 1) {
+    state.index += 1;
+    saveDraft();
+    updateQuestion(1);
+  } else {
+    finishQuiz();
+  }
+}
+
+function answer(k) {
+  if (advancing || state.screen !== 'quiz') return;
+  // Soal pilihan ganda: centang/hapus centang, lanjut lewat tombol.
+  if (isMulti(QUESTIONS[state.index])) {
+    state.answers[state.index] = (state.answers[state.index] || 0) ^ (1 << k);
+    saveDraft();
+    syncOptions();
+    return;
+  }
+  // Soal skala: satu jawaban, langsung lanjut.
+  state.answers[state.index] = 1 << k;
+  saveDraft();
+  syncOptions();
   advancing = true;
   setTimeout(
     () => {
       advancing = false;
-      if (state.screen !== 'quiz') return;
-      if (state.index < TOTAL - 1) {
-        state.index += 1;
-        saveDraft();
-        updateQuestion(1);
-      } else {
-        finishQuiz();
-      }
+      if (state.screen === 'quiz') advance();
     },
     reduceMotion ? 150 : 420,
   );
+}
+
+function quizNext() {
+  if (advancing || state.screen !== 'quiz') return;
+  if (!isAnswered(state.answers[state.index])) {
+    toast('Centang minimal satu pilihan dulu');
+    return;
+  }
+  advance();
 }
 
 function quizBack() {
@@ -459,9 +506,9 @@ function renderError(message, retry) {
 }
 
 async function finishQuiz() {
-  if (state.answers.length !== TOTAL || state.answers.some((a) => a === undefined || a === null)) {
-    const missing = state.answers.findIndex((a) => a === undefined || a === null);
-    state.index = missing === -1 ? state.answers.length : missing;
+  const missing = QUESTIONS.findIndex((_, i) => !isAnswered(state.answers[i]));
+  if (missing !== -1) {
+    state.index = missing;
     toast('Masih ada soal yang belum dijawab');
     renderQuiz();
     return;
@@ -601,6 +648,20 @@ function renderWaiting(test) {
 
 /* ---------- layar: hasil ---------- */
 
+// Pilihan satu orang untuk satu soal. Di soal yang jawabannya "mirip",
+// pilihan yang sama-sama dicentang diberi tanda hati.
+function answerPicks(row, mask) {
+  const ks = picks(mask);
+  const markShared = row.match.key === 'mirip' && isMulti(row.question);
+  if (ks.length === 1 && !markShared) return `<span class="pick">${esc(row.question.options[ks[0]])}</span>`;
+  return `<ul class="picks">${ks
+    .map((k) => {
+      const shared = markShared && row.shared & (1 << k);
+      return `<li class="pick${shared ? ' is-shared' : ''}">${shared ? heartMini() + '<span class="sr-only">Sama: </span>' : ''}${esc(row.question.options[k])}</li>`;
+    })
+    .join('')}</ul>`;
+}
+
 function renderResult(test) {
   state.test = test;
   state.pdfBlob = null;
@@ -608,7 +669,10 @@ function renderResult(test) {
     renderError('Tes ini dibuat dengan versi kuis yang berbeda, jadi hasilnya tidak bisa ditampilkan.', null);
     return;
   }
-  const r = computeResult(test.creator_answers, test.partner_answers);
+  const r = computeResult(
+    normalizeAnswers(test.creator_answers, test.quiz_version),
+    normalizeAnswers(test.partner_answers, test.quiz_version),
+  );
   state.result = r;
   const a = esc(test.creator_name);
   const b = esc(test.partner_name);
@@ -691,7 +755,7 @@ function renderResult(test) {
 
       <section class="answers" aria-labelledby="answers-title">
         <h2 id="answers-title" class="section-title">Rincian jawaban</h2>
-        <p class="answers-lead">Bandingkan jawaban kalian satu per satu. Jawaban yang beda justru bahan obrolan yang bagus.</p>
+        <p class="answers-lead">Bandingkan jawaban kalian satu per satu. Jawaban yang beda justru bahan obrolan yang bagus. Di jawaban yang mirip, ${heartMini('heart-inline')} menandai pilihan yang kalian centang berdua.</p>
         <p class="legend"><span class="dot dot-a"></span>${a}<span class="dot dot-b"></span>${b}</p>
         ${r.aspects
           .map((asp, gi) => {
@@ -710,8 +774,8 @@ function renderResult(test) {
                 <li class="ans-row is-${row.match.key}">
                   <p class="ans-q"><span class="ans-no">${row.index + 1}</span>${esc(row.question.text)}</p>
                   <div class="ans-pair">
-                    <p class="ans ans-a"><span class="ans-who">${a}</span>${esc(row.question.options[row.a])}</p>
-                    <p class="ans ans-b"><span class="ans-who">${b}</span>${esc(row.question.options[row.b])}</p>
+                    <div class="ans ans-a"><span class="ans-who">${a}</span>${answerPicks(row, row.a)}</div>
+                    <div class="ans ans-b"><span class="ans-who">${b}</span>${answerPicks(row, row.b)}</div>
                   </div>
                   <span class="stamp stamp-${row.match.key}">${row.match.label}</span>
                 </li>`,
@@ -878,6 +942,9 @@ app.addEventListener('click', (e) => {
     case 'quiz-back':
       quizBack();
       break;
+    case 'quiz-next':
+      quizNext();
+      break;
     case 'copy':
       copyText(el.dataset.text);
       break;
@@ -935,6 +1002,10 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'ArrowLeft') {
     e.preventDefault();
     quizBack();
+  } else if (e.key === 'Enter' && isMulti(QUESTIONS[state.index]) && !e.target.closest?.('button, a, input, textarea')) {
+    // Enter di tombol tetap menjalankan tombol itu sendiri.
+    e.preventDefault();
+    quizNext();
   }
 });
 

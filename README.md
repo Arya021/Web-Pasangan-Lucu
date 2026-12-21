@@ -2,21 +2,27 @@
 
 Website kuis untuk pasangan. Alurnya:
 
-1. **User 1** mengisi 25 pertanyaan pilihan ganda (5 aspek hubungan).
+1. **User 1** mengisi 25 pertanyaan (5 aspek hubungan). Di 16 soal, jawaban boleh lebih dari satu.
 2. Jawaban disimpan di database, lalu User 1 mendapat **link** untuk dikirim ke pasangannya (WhatsApp, salin link, atau menu bagikan di HP).
 3. **User 2** membuka link dan mengisi kuis yang sama. Jawaban User 1 tetap tersembunyi sampai User 2 selesai.
 4. Sistem menghitung **skor kecocokan** dengan jawaban User 1 sebagai patokan, lalu menampilkan hasil lab cinta: skor total, diagnosis, skor per aspek, resep (saran), dan rincian jawaban.
-5. Hasil bisa **diunduh atau dibagikan sebagai PDF** (3 halaman A4) dengan tema yang sama dengan website.
+5. Hasil bisa **diunduh atau dibagikan sebagai PDF** (biasanya 3–4 halaman A4) dengan tema yang sama dengan website.
 
 Link yang sama dipakai untuk semua tahap: sebelum User 2 selesai, User 1 melihat layar "menunggu" (cek otomatis tiap 15 detik); setelah selesai, siapa pun yang membuka link melihat hasilnya.
 
+## Jenis soal
+
+- **Soal skala** (9 soal, misalnya "seberapa sering…"): pilihannya berurutan, jadi hanya boleh satu jawaban. Begitu dipilih, kuis langsung lanjut.
+- **Soal pilihan ganda** (16 soal lainnya): boleh mencentang 1 sampai 4 pilihan, lalu tekan **Lanjut**. Di keyboard: tombol 1–4 untuk mencentang, Enter untuk lanjut.
+
+Soal mana yang skala ditandai `scale: true` di `js/questions.js`. Soal tanpa tanda itu otomatis boleh lebih dari satu jawaban.
+
 ## Cara skor dihitung
 
-- Jawaban sama persis: 1 poin.
-- Soal berskala (misalnya "seberapa sering…"), jawaban bersebelahan: 0,5 poin.
-- Lainnya: 0 poin.
+- **Soal skala:** jawaban sama = 1 poin, bersebelahan = 0,5 poin, lainnya 0.
+- **Soal pilihan ganda:** poin = jumlah pilihan yang sama ÷ jumlah semua pilihan berbeda yang dicentang berdua. Contoh: User 1 mencentang {pantai, gunung}, User 2 mencentang {pantai} → ½ poin. Sama persis = 1 poin, tidak ada yang sama = 0.
 
-Skor total = poin ÷ 25 × 100%. Skor per aspek dihitung dari 5 soal aspek itu. Logikanya ada di `js/score.js`.
+Skor total = poin ÷ 25 × 100%. Skor per aspek dihitung dari 5 soal aspek itu. Di halaman hasil dan PDF, soal dengan nilai di antara 0 dan 1 diberi cap **Mirip**, dan pilihan yang dicentang berdua diberi tanda hati. Logikanya ada di `js/score.js`.
 
 ## Struktur
 
@@ -45,6 +51,8 @@ Project: `web-pasangan-lucu` (region Singapura). Isinya satu tabel `couple_tests
 | `get_couple_test` | semua | Membaca status tes; jawaban hanya dikirim setelah User 2 selesai |
 | `submit_partner_answers` | User 2 | Menyimpan jawaban (hanya sekali) dan mengembalikan hasil |
 
+Jawaban disimpan sebagai bitmask: bit ke-k menyala berarti pilihan ke-k dicentang (A = 1, B = 2, C = 4, D = 8; mencentang A dan C = 5). Mulai kuis versi 2, nilai yang sah 1–15. Tes versi 1 (satu indeks 0–3 per soal) tetap bisa dibuka dan dihitung.
+
 Tabelnya tertutup untuk klien (RLS aktif, tanpa policy, hak akses dicabut), jadi kunci publik di `js/config.js` hanya bisa memanggil tiga fungsi di atas. Advisor Supabase akan memberi peringatan bahwa fungsi `SECURITY DEFINER` bisa dipanggil tanpa login. Itu disengaja, karena ketiga fungsi itulah satu-satunya pintu masuk.
 
 > **Perhatian:** project Supabase gratis akan **dijeda otomatis** kalau tidak dipakai selama 7 hari. Kalau website tiba-tiba gagal menyimpan atau membuka hasil, buka dashboard Supabase lalu klik **Restore project**.
@@ -69,7 +77,7 @@ python3 -m http.server 8765
 
 ## Uji otomatis
 
-Tes Playwright menjalankan alur lengkap (User 1 di HP, User 2 di laptop, hasil di iPad, unduh PDF). Panggilan Supabase ditiru di memori dengan aturan yang sama seperti fungsi SQL.
+Tes Playwright menjalankan alur lengkap (User 1 di HP, User 2 di laptop, hasil di iPad, unduh PDF), termasuk soal pilihan ganda, tes versi 1 lama, dan PDF kasus terberat (nama panjang dan semua pilihan dicentang). Panggilan Supabase ditiru di memori dengan aturan yang sama seperti fungsi SQL.
 
 ```bash
 python3 -m http.server 8765 &
@@ -78,7 +86,7 @@ node tests/e2e.mjs test-output
 
 ## Mengubah soal
 
-Edit `js/questions.js`. Kalau urutan atau jumlah soal berubah, **naikkan `QUIZ_VERSION`**. Tes yang dibuat dengan jumlah soal berbeda akan menampilkan pesan bahwa versinya tidak cocok, bukan hasil yang salah.
+Edit `js/questions.js`. Kalau urutan atau jumlah soal berubah, atau soal berubah dari skala ke pilihan ganda, **naikkan `QUIZ_VERSION`**. Tes yang dibuat dengan jumlah soal berbeda akan menampilkan pesan bahwa versinya tidak cocok, bukan hasil yang salah.
 
 ---
 
